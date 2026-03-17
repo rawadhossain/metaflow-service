@@ -2,18 +2,24 @@ from services.utils import handle_exceptions, logging
 from services.data.db_utils import DBResponse, DBPagination, translate_run_key
 from .utils import format_response_list, web_response, custom_conditions_query, pagination_query, operators_to_filters
 import sys
+import os
+import time
 import asyncio
 
 TAGS_FILL_INTERVAL_SECONDS = 60 * 5
+TAGS_CACHE_DEBOUNCE_SECONDS = int(os.environ.get("TAGS_CACHE_DEBOUNCE_SECONDS", 5))
+TAGS_CACHE_MIN_INTERVAL_SECONDS = int(os.environ.get("TAGS_CACHE_MIN_INTERVAL_SECONDS", 30))
 
 
 class AutoCompleteApi(object):
 
-    def __init__(self, app, db):
+    def __init__(self, app, db, event_emitter=None):
         self.db = db
         # Cached resources
         # Cache tags so we don't have to request DB everytime
         self.tags = []
+        self._refresh_pending = False
+        self._last_refresh_time = 0
         self.logger = logging.getLogger("AutoCompleteApi")
         app.router.add_route("GET", "/tags/autocomplete", self.get_tags)
         # Non-cached resources
@@ -23,6 +29,22 @@ class AutoCompleteApi(object):
         app.router.add_route("GET", "/flows/{flow_id}/runs/{run_id}/artifacts/autocomplete", self.get_artifacts_for_run)
         loop = asyncio.get_event_loop()
         loop.create_task(self.periodic_tags_fetch_and_cache())
+        if event_emitter is not None:
+            event_emitter.on("run.created", self._on_run_created)
+
+    def _on_run_created(self):
+        if self._refresh_pending:
+            return
+        if time.time() - self._last_refresh_time < TAGS_CACHE_MIN_INTERVAL_SECONDS:
+            return
+        self._refresh_pending = True
+        asyncio.get_event_loop().create_task(self._scheduled_tags_refresh())
+
+    async def _scheduled_tags_refresh(self):
+        await asyncio.sleep(TAGS_CACHE_DEBOUNCE_SECONDS)
+        await self.update_cached_tags()
+        self._refresh_pending = False
+        self._last_refresh_time = time.time()
 
     async def periodic_tags_fetch_and_cache(self):
         '''
