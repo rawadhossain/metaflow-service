@@ -91,6 +91,8 @@ class ListenNotify(object):
                 # Heartbeat watcher for Runs.
                 if table.table_name == self.db.run_table_postgres.table_name:
                     self.event_emitter.emit('run-heartbeat', 'update', data)
+                    if operation == "INSERT":
+                        self.event_emitter.emit("run.created")
 
                 # Heartbeat watcher for Tasks.
                 if table.table_name == self.db.task_table_postgres.table_name:
