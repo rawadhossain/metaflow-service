@@ -42,9 +42,11 @@ class AutoCompleteApi(object):
 
     async def _scheduled_tags_refresh(self):
         await asyncio.sleep(TAGS_CACHE_DEBOUNCE_SECONDS)
-        await self.update_cached_tags()
-        self._refresh_pending = False
-        self._last_refresh_time = time.time()
+        try:
+            await self.update_cached_tags()
+            self._last_refresh_time = time.time()
+        finally:
+            self._refresh_pending = False
 
     async def periodic_tags_fetch_and_cache(self):
         '''
